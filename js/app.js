@@ -1,8 +1,9 @@
 import { texts } from './texts.js';
 import { plain } from './plain.js';
 import { enableSuggestions } from './suggest.js';
+import { API_URL } from './config.js';
 
-const demo = 'demo' in document.documentElement.dataset || new URLSearchParams(location.search).has('demo');
+const demo = !API_URL || 'demo' in document.documentElement.dataset || new URLSearchParams(location.search).has('demo');
 const { store } = await import(demo ? './demo-store.js' : './store.js');
 
 const $ = id => document.getElementById(id);
@@ -15,6 +16,8 @@ const remember = {
 
 let lang = texts[remember.get('lang')] ? remember.get('lang') : 'hu';
 let librarian = false;
+let loaded = false;
+let loadError = null;
 let books = new Map();      // id -> book, including everything the search looks at
 let shown = [];             // ids in the list, in order; stable while the librarian works through it
 let limit = PAGE;
@@ -65,37 +68,74 @@ const showError = e => {
 
 /* ---- Saving ------------------------------------------------------------- */
 
-// Changes go to the server one after another, so quick clicks cannot overtake each other.
-let queue = Promise.resolve();
-function send(change) {
-  const result = queue.then(async () => {
-    try {
-      return await change();
-    } catch (e) {
-      if (e.code !== 'login_required' || !await askPassword()) throw e;
-      return change();
-    }
-  });
-  queue = result.catch(() => {});
+// Google needs a second or two for each change. The page therefore shows changes at once and stores
+// them in the background: in order for the same book, side by side for different ones.
+let running = 0;
+let finished = 0;
+const lines = new Map();    // book id -> its latest request
+
+function inOrder(id, job) {
+  running++;
+  drawSaving();
+  const result = (lines.get(id) || Promise.resolve()).then(job).finally(() => { running--; finished++; drawSaving(); });
+  const line = result.catch(() => {});
+  lines.set(id, line);
+  line.then(() => { if (lines.get(id) === line) lines.delete(id); });
   return result;
 }
 
-const waiting = new Map();
+/** If the login has expired, asks for the password and then repeats the change. */
+async function asLibrarian(job) {
+  try {
+    return await job();
+  } catch (e) {
+    if (e.code !== 'login_required' || !await askPassword()) throw e;
+    return job();
+  }
+}
+
+const drawSaving = () => { $('saving').hidden = !running; };
+const unsaved = () => running > 0 || [...books.values()].some(b => b.status === 'failed');
+addEventListener('beforeunload', e => { if (unsaved()) e.preventDefault(); });
+
+const unsent = new Map();   // book id -> changes still waiting for an earlier request of that book
 /** Shows the change at once, then stores it. If storing fails, the list goes back to what is stored. */
 async function change(id, changes) {
-  const book = books.get(id);
-  put({ ...book, ...changes });
-  waiting.set(id, (waiting.get(id) || 0) + 1);
-  try {
-    const stored = await send(() => store.update(id, changes));
-    waiting.set(id, waiting.get(id) - 1);
-    if (!waiting.get(id)) put(stored);
+  put({ ...books.get(id), ...changes });
+  if (unsent.has(id)) {
+    Object.assign(unsent.get(id).changes, changes);
+    return unsent.get(id).done;
+  }
+  const job = { changes: { ...changes } };
+  unsent.set(id, job);
+  job.done = inOrder(id, async () => {
+    unsent.delete(id);
+    const stored = await asLibrarian(() => store.update(id, job.changes));
+    if (!unsent.has(id)) put(stored);
     return stored;
-  } catch (e) {
-    waiting.set(id, waiting.get(id) - 1);
+  }).catch(async e => {
     showError(e);
-    await load().catch(() => {});
+    await load();
     return null;
+  });
+  return job.done;
+}
+
+/** Runs a form's request once, with its buttons switched off meanwhile. */
+async function busy(form, job) {
+  const buttons = [...form.querySelectorAll('.actions button')], error = form.querySelector('.error');
+  if (buttons[0].disabled) return;
+  error.textContent = '';
+  buttons.forEach(b => { b.disabled = true; });
+  buttons[0].textContent = t('saving');
+  try {
+    await job();
+  } catch (e) {
+    if (!e.code) console.error(e);
+    error.textContent = errorText(e.code);
+  } finally {
+    buttons.forEach(b => { b.disabled = false; });
+    buttons[0].textContent = t(buttons[0].dataset.t);
   }
 }
 
@@ -148,10 +188,11 @@ function drawFilters() {
     button.onclick = () => { filter = key; refresh(); $(`filter-${key}`).focus(); };
     return button;
   }));
-  $('found').textContent = searching || !librarian ? t('found', shown.length) : '';
+  $('found').textContent = (loaded || books.size) && (searching || !librarian) ? t('found', shown.length) : '';
   $('more').hidden = shown.length <= limit;
   $('empty').hidden = shown.length > 0;
-  $('empty').textContent = !books.size ? t(librarian ? 'nothingYetLibrarian' : 'nothingYet') : searching ? t('nothingFound') : t('nothingLeft');
+  $('reload').hidden = !loadError || shown.length > 0;
+  $('empty').textContent = loadError ? `${errorText('load_failed')} ${errorText(loadError)}` : !loaded ? t('loading') : !books.size ? t(librarian ? 'nothingYetLibrarian' : 'nothingYet') : searching ? t('nothingFound') : t('nothingLeft');
   document.querySelector('.heads').hidden = !shown.length || !librarian;
 }
 
@@ -167,20 +208,23 @@ function fill(row, book) {
   const one = s => row.querySelector(s);
   const label = (el, key) => { el.setAttribute('aria-label', t(key, book)); };
   const many = book.copies > 1;
+  const editable = librarian && !book.status;   // a new book can be changed once it is stored
   row.classList.toggle('gone', !book.available);
+  row.classList.toggle('saving', book.status === 'saving');
+  row.classList.toggle('failed', book.status === 'failed');
 
   one('.name').textContent = book.title;
-  one('.name').disabled = !librarian;
+  one('.name').disabled = !editable;
   one('.authors').textContent = book.authors;
   one('.imprint').textContent = [book.publisher, book.year, many && librarian && t('copiesShort', book.copies)].filter(Boolean).join(' · ');
 
-  one('.pick').hidden = one('.edit').hidden = !librarian;
+  one('.pick').hidden = one('.edit').hidden = !editable;
   one('.pick input').checked = selected.has(book.id);
   label(one('.pick input'), 'selectNamed');
   label(one('.edit'), 'editNamed');
 
   const shelf = one('.shelf input'), tag = one('.shelf > span');
-  shelf.hidden = !librarian;
+  shelf.hidden = !editable;
   shelf.placeholder = t('noShelf');
   label(shelf, 'shelfNamed');
   if (document.activeElement !== shelf) shelf.value = book.shelf;
@@ -188,17 +232,19 @@ function fill(row, book) {
   tag.textContent = `${t('shelf')}: ${book.shelf}`;
 
   const [less, more] = row.querySelectorAll('.many button');
-  one('.one').hidden = !librarian || many;
+  one('.one').hidden = !editable || many;
   one('.one').textContent = t(book.available ? 'available' : 'unavailable');
   label(one('.one'), 'toggleNamed');
-  one('.many').hidden = !librarian || !many;
+  one('.many').hidden = !editable || !many;
   one('.many span').textContent = `${book.available} / ${book.copies}`;
   less.disabled = book.available <= 0;
   more.disabled = book.available >= book.copies;
   label(less, 'lessNamed');
   label(more, 'moreNamed');
-  one('.state').hidden = librarian;
-  one('.state').textContent = many && book.available ? t('availableOf', book.available, book.copies) : t(book.available ? 'available' : 'unavailable');
+  one('.state').hidden = editable;
+  one('.retry').hidden = book.status !== 'failed';
+  one('.retry').textContent = t('retry');
+  one('.state').textContent = book.status ? t(book.status === 'failed' ? 'notSaved' : 'saving') : many && book.available ? t('availableOf', book.available, book.copies) : t(book.available ? 'available' : 'unavailable');
   return row;
 }
 
@@ -218,7 +264,8 @@ $('books').addEventListener('click', e => {
   const button = e.target.closest('button');
   if (!button) return;
   const book = bookOf(button);
-  if (button.matches('.name, .edit')) openEditor(book);
+  if (button.matches('.retry')) storeNew(book);
+  else if (button.matches('.name, .edit')) openEditor(book);
   else if (button.matches('.one')) change(book.id, { available: book.available ? 0 : 1 });
   else change(book.id, { available: Math.max(0, Math.min(book.copies, book.available + Number(button.dataset.by))) });
 });
@@ -252,7 +299,7 @@ function pick(box) {
   const id = bookOf(box).id;
   const from = shown.indexOf(lastPicked), to = shown.indexOf(id);
   const ids = shift && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [id];
-  for (const one of ids) box.checked ? selected.add(one) : selected.delete(one);
+  for (const one of ids.filter(i => !books.get(i).status)) box.checked ? selected.add(one) : selected.delete(one);
   lastPicked = id;
   drawSelection();
 }
@@ -263,19 +310,22 @@ function drawSelection() {
   $('bulk-count').textContent = t('selected', selected.size);
 }
 
-$('bulk-all').addEventListener('click', () => { selected = new Set(shown); drawSelection(); });
+$('bulk-all').addEventListener('click', () => { selected = new Set(shown.filter(id => !books.get(id).status)); drawSelection(); });
 $('bulk-cancel').addEventListener('click', () => { selected.clear(); drawSelection(); });
 $('bulk').addEventListener('submit', async e => {
   e.preventDefault();
-  const ids = [...selected];
+  const ids = [...selected], shelf = $('bulk-shelf').value.trim();
+  selected.clear();
+  drawSelection();
+  $('bulk-shelf').value = '';
+  for (const id of ids) put({ ...books.get(id), shelf });
   try {
-    const { shelf } = await send(() => store.shelve(ids, $('bulk-shelf').value));
-    selected.clear();
-    drawSelection();
-    for (const id of ids) if (books.has(id)) put({ ...books.get(id), shelf });
-    $('bulk-shelf').value = '';
+    await inOrder('shelve', () => asLibrarian(() => store.shelve(ids, shelf)));
     toast(t('shelved', ids.length, shelf));
-  } catch (error) { showError(error); }
+  } catch (error) {
+    showError(error);
+    load();
+  }
 });
 
 /* ---- Reading a book form ------------------------------------------------- */
@@ -335,37 +385,50 @@ addForm.addEventListener('keydown', e => {
   else { next.focus(); next.select(); }
 });
 
-let saving = false;
-addForm.addEventListener('submit', async e => {
+// A new book appears in the list at once, so the next one can be typed while this one is stored.
+let lastTemporary = 1e12;
+addForm.addEventListener('submit', e => {
   e.preventDefault();
-  if (saving) return;
   const input = readForm(addForm);
   if (!input) return;
-  saving = true;
-  try {
-    const book = await send(() => store.create(input));
-    books.set(book.id, index(book));
-    shown.unshift(book.id);
-    drawFilters();
-    const row = fill(newRow(book.id), book);
-    row.classList.add('new');
-    $('books').prepend(row);
-    addForm.reset();
-    drawSame();
-    toast(t('saved', book));
-    $('add-name').focus();
-  } catch (error) {
-    addForm.querySelector('.error').textContent = errorText(error.code);
-  } finally {
-    saving = false;
-  }
+  const book = { shelf: '', ...input, available: input.copies, id: ++lastTemporary, input, key: crypto.randomUUID() };
+  books.set(book.id, index(book));
+  shown.unshift(book.id);
+  $('books').prepend(fill(newRow(book.id), book));
+  addForm.reset();
+  drawSame();
+  $('add-name').focus();
+  storeNew(book);
 });
+
+async function storeNew(book) {
+  put({ ...book, status: 'saving' });
+  try {
+    const stored = await inOrder('new', async () => {
+      await firstLoad;
+      return asLibrarian(() => store.create(book.input, book.key));
+    });
+    const row = $(`book-${book.id}`);
+    books.delete(book.id);
+    shown = shown.map(id => id === book.id ? stored.id : id);
+    if (row) {
+      row.id = `book-${stored.id}`;
+      row.dataset.id = stored.id;
+      row.classList.add('new');
+    }
+    put(stored);
+    toast(t('saved', stored));
+  } catch (e) {
+    put({ ...book, status: 'failed' });
+    showError(e);
+  }
+}
 
 /** While the title is typed, books that already start like that can just get one more copy. */
 function drawSame() {
   const typed = plain($('add-name').value);
   const same = typed.length < 3 ? [] : [...books.values()]
-    .filter(b => plain(b.title).startsWith(typed))
+    .filter(b => !b.status && plain(b.title).startsWith(typed))
     .sort((a, b) => a.title.length - b.title.length)
     .slice(0, 3);
   $('add-same').replaceChildren(...same.length ? [t('alreadyHave')] : [], ...same.map(book => {
@@ -401,26 +464,21 @@ function openEditor(book) {
   for (const key of ['title', 'authors', 'publisher', 'year', 'copies', 'shelf']) editForm.elements[key].value = book[key] ?? '';
   editor.showModal();
 }
-editForm.addEventListener('submit', async e => {
+editForm.addEventListener('submit', e => {
   e.preventDefault();
   const input = readForm(editForm);
   if (!input) return;
-  try {
-    put(await send(() => store.update(editing, { ...input, shelf: editForm.elements.shelf.value })));
+  const id = editing, shelf = editForm.elements.shelf.value;
+  busy(editForm, async () => {
+    const stored = await inOrder(id, () => asLibrarian(() => store.update(id, { ...input, shelf })));
+    put(stored);
     editor.close();
-    toast(t('saved', books.get(editing)));
-  } catch (error) {
-    editForm.querySelector('.error').textContent = errorText(error.code);
-  }
+    toast(t('saved', stored));
+  });
 });
-$('edit-delete').addEventListener('click', async () => {
+$('edit-delete').addEventListener('click', () => busy(editForm, async () => {
   const book = books.get(editing);
-  try {
-    await send(() => store.remove(book.id));
-  } catch (error) {
-    editForm.querySelector('.error').textContent = errorText(error.code);
-    return;
-  }
+  await inOrder(book.id, () => asLibrarian(() => store.remove(book.id)));
   editor.close();
   books.delete(book.id);
   shown = shown.filter(id => id !== book.id);
@@ -430,44 +488,37 @@ $('edit-delete').addEventListener('click', async () => {
   toast(t('deleted', book), {
     undo: async () => {
       try {
-        const back = await send(() => store.restore(book.id));
+        const back = await inOrder(book.id, () => asLibrarian(() => store.restore(book.id)));
         books.set(back.id, index(back));
         refresh();
       } catch (error) { showError(error); }
     },
   });
-});
+}));
 
 /* ---- Login --------------------------------------------------------------- */
 
 const auth = $('auth'), authForm = auth.querySelector('form');
-let needsSetup = false;
+let asking = null;
 
-/** Opens the login window; resolves to true once logged in, false if it is closed. */
+/** Opens the login window; resolves to the current books once logged in, to null if it is closed. */
 function askPassword() {
-  if (demo) return store.login().then(() => true);
-  $('auth-title').textContent = t(needsSetup ? 'setupTitle' : 'loginTitle');
-  $('auth-text').textContent = t(needsSetup ? 'setupText' : 'loginText');
-  $('auth-repeat-line').hidden = !needsSetup;
-  $('auth-password').autocomplete = needsSetup ? 'new-password' : 'current-password';
-  authForm.reset();
-  authForm.querySelector('.error').textContent = '';
-  auth.showModal();
-  return new Promise(done => {
-    let ok = false;
-    authForm.onsubmit = async e => {
+  if (demo) return store.login();
+  asking ??= new Promise(done => {
+    let list = null;
+    authForm.reset();
+    authForm.querySelector('.error').textContent = '';
+    authForm.onsubmit = e => {
       e.preventDefault();
-      const password = $('auth-password').value, error = authForm.querySelector('.error');
-      if (needsSetup && password !== $('auth-repeat').value) { error.textContent = errorText('password_mismatch'); return; }
-      try {
-        await (needsSetup ? store.setup(password) : store.login(password));
-        needsSetup = false;
-        ok = true;
+      busy(authForm, async () => {
+        list = await store.login($('auth-password').value);
         auth.close();
-      } catch (e) { error.textContent = errorText(e.code); }
+      });
     };
-    auth.onclose = () => { authForm.reset(); done(ok); };
+    auth.onclose = () => { authForm.reset(); asking = null; done(list); };
+    auth.showModal();
   });
+  return asking;
 }
 
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
@@ -486,27 +537,50 @@ function setLibrarian(is) {
 }
 
 $('login-button').addEventListener('click', async () => {
-  if (!await askPassword()) return;
+  const list = await askPassword();
+  if (!list) return;
+  show(list);
   setLibrarian(true);
   if (matchMedia('(min-width: 1000px)').matches) $('add-name').focus();
 });
-$('logout-button').addEventListener('click', async () => {
-  try { await store.logout(); setLibrarian(false); } catch (e) { showError(e); }
+$('logout-button').addEventListener('click', () => {
+  if (unsaved()) { toast(t('waitSaving'), { bad: true }); return; }
+  store.logout();
+  setLibrarian(false);
 });
 
 /* ---- Start --------------------------------------------------------------- */
 
-let loadedAt = 0;
-async function load() {
-  books = new Map((await store.list()).map(b => [b.id, index(b)]));
+/** Takes over a fresh list from the server, together with new books that are not stored yet. */
+function show(list) {
+  books = new Map([...list, ...[...books.values()].filter(b => b.status)].map(b => [b.id, index(b)]));
+  loaded = true;
+  loadError = null;
   loadedAt = Date.now();
-  refresh();
+  if (!demo) remember.set('books', JSON.stringify(list));
 }
+
+let loadedAt = 0;
+async function load(first) {
+  try {
+    let data, before;
+    // If something was saved in the meantime, this answer may already be out of date.
+    do { before = finished; data = await store.open(); } while (!first && (before !== finished || running));
+    show(data.books);
+    if (data.librarian !== librarian) setLibrarian(data.librarian); else refresh();
+  } catch (e) {
+    if (!e.code) console.error(e);
+    loadError = e.code || 'other';
+    if (books.size) toast(errorText('load_failed'), { bad: true });
+    drawFilters();
+  }
+}
+$('reload').addEventListener('click', () => { loadError = null; loaded = false; drawFilters(); load(); });
 
 // Picks up what a colleague added on another computer, but never while something is being typed.
 document.addEventListener('visibilitychange', () => {
-  const idle = document.activeElement === document.body && !document.querySelector('dialog[open]') && !selected.size;
-  if (!document.hidden && idle && Date.now() - loadedAt > 60000) load().catch(() => {});
+  const idle = document.activeElement === document.body && !document.querySelector('dialog[open]') && !selected.size && !running;
+  if (!document.hidden && idle && Date.now() - loadedAt > 60000) load();
 });
 
 enableSuggestions(kind => {
@@ -520,15 +594,10 @@ enableSuggestions(kind => {
 });
 
 $('demo-note').hidden = !demo;
-translate();
-try {
-  const session = await store.session();
-  needsSetup = session.needsSetup;
-  await load();
-  setLibrarian(session.librarian);
-  document.body.classList.add('ready');
-  if (needsSetup && await askPassword()) setLibrarian(true);
-} catch (e) {
-  document.body.classList.add('ready');
-  showError(e);
+if (!demo) {
+  // Returning visitors see the books they saw last time at once, until the current list arrives.
+  try { books = new Map(JSON.parse(remember.get('books')).map(b => [b.id, index(b)])); } catch { /* first visit */ }
 }
+setLibrarian(store.remembered());
+translate();
+const firstLoad = load(true);

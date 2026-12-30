@@ -26,7 +26,6 @@
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.5 Figtree, "Segoe UI", system-ui, sans-serif; overflow-x: clip; }
-body:not(.ready) main { visibility: hidden; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 8px; background: none; font-weight: 600; }
 button:disabled { opacity: .35; cursor: default; }
@@ -141,6 +140,11 @@ main { display: grid; gap: 24px; padding-block: 24px 120px; }
 .visitor .stock { grid-row: 2; grid-column: 2; }
 #empty { padding: 40px 16px; text-align: center; color: var(--muted); font-size: 17px; }
 #more { width: 100%; margin-top: 16px; }
+#reload { display: block; margin: 0 auto; }
+#saving { font-size: 15px; }
+.saving .about { opacity: .6; }
+.failed .stock .state { background: var(--gone-soft); color: var(--red); }
+.stock .retry { background: var(--label); }
 
 /* Selected books and messages */
 #bulk { position: fixed; z-index: 10; inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 12px 16px; background: var(--ink); color: #fff; }
@@ -161,7 +165,7 @@ dialog .card { box-shadow: none; }
 #auth { width: min(420px, calc(100vw - 24px)); }
 #auth form { padding: 24px; }
 #auth h2 { font: 700 24px/1.3 var(--book); }
-#auth p { margin-block: 6px 4px; }
+#auth p { margin-top: 12px; }
 #auth label { display: block; margin: 14px 0 4px; font-weight: 600; }
 #auth input { width: 100%; height: 48px; padding: 0 14px; border: 1px solid #8d95bd; border-radius: 8px; }
 
@@ -173,6 +177,7 @@ dialog .card { box-shadow: none; }
   .stock, .visitor .stock { grid-area: stock; justify-self: stretch; }
   .stock .one { width: 100%; min-width: 0; padding-inline: 8px; }
   .stock .many { display: flex; justify-content: space-between; }
+  .stock .retry { width: 100%; margin-top: 6px; }
   .visitor #books > li { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "about shelf stock"; align-items: center; }
 }
 @media (min-width: 1000px) {

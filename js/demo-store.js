@@ -34,10 +34,10 @@ const tidy = b => {
 };
 
 export const store = {
-  session: async () => ({ needsSetup: false, librarian }),
-  login: async () => { librarian = true; },
+  remembered: () => librarian,
+  open: async () => ({ books: structuredClone(books), librarian }),
+  login: async () => { librarian = true; return structuredClone(books); },
   logout: async () => { librarian = false; },
-  list: async () => structuredClone(books),
   async create(book) {
     const id = Math.max(0, ...books.map(b => b.id), ...removed.map(b => b.id)) + 1;
     const added = tidy({ authors: '', publisher: '', year: null, copies: 1, shelf: '', ...book, id });
