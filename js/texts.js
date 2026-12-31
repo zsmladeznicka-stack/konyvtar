@@ -1,6 +1,7 @@
 // All wording of the page, in Hungarian, Slovak and English.
 export const texts = {
   hu: {
+    school: 'II. Koháry István Alapiskola',
     library: 'Iskolai könyvtár',
     login: 'Könyvtáros belépése',
     logout: 'Kilépés',
@@ -96,6 +97,7 @@ export const texts = {
     },
   },
   sk: {
+    school: 'Základná škola Štefana Koháriho II. s VJM',
     library: 'Školská knižnica',
     login: 'Prihlásenie knihovníka',
     logout: 'Odhlásiť sa',
@@ -191,6 +193,7 @@ export const texts = {
     },
   },
   en: {
+    school: 'II. Koháry István Alapiskola',
     library: 'School library',
     login: 'Librarian login',
     logout: 'Log out',

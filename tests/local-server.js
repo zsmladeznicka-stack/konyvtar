@@ -6,7 +6,7 @@ const path = require('path');
 const { makeEnv } = require('./gas-mock');
 
 const ROOT = path.join(__dirname, '..');
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 function start({ port = 8765, delay = 1000 } = {}) {
   const env = makeEnv(path.join(ROOT, 'apps-script/Code.gs'));

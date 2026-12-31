@@ -202,7 +202,7 @@ const { start } = require('./local-server');
   });
   await step('the chosen language is remembered', async () => {
     await page.click('[data-lang=sk]'); await page.reload(); await rows(7);
-    assert.equal(await page.textContent('h1 span'), 'Školská knižnica');
+    assert.equal(await page.textContent('h1 span'), 'Základná škola Štefana Koháriho II. s VJM Školská knižnica');
   });
   await step('a first visit without connection offers to try again', async () => {
     const other = await browser.newPage();
