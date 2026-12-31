@@ -14,6 +14,8 @@ While `API_URL` in `js/config.js` is empty, the site runs as a **trial version**
 
 - **Add a book** with title, author(s), publisher, year and number of copies. Only the title is required. Enter moves to the next field and saves in the last one; Ctrl+Enter saves from any field. The next book can be typed while the last one is being saved.
 - **Reuse names.** Authors, publishers and shelves already in the catalogue are suggested while typing.
+- **Catch typing mistakes.** A name that is almost the same as a known author, or as an author or publisher already in the catalogue, brings up "Did you mean…?". One click corrects it or keeps it. Nothing is changed or held back without the librarian; a question left open is shown under the book in the list until the page is closed.
+- **Check on Google.** Opens a search for the title and author in a new tab. Titles are not checked by the app itself.
 - **Avoid duplicates.** Typing a title that already exists offers "+1 copy".
 - **Set the shelf later**, directly in the list (Enter jumps to the next book), or for many ticked books at once. "No shelf yet" shows what is still to do.
 - **Set availability** with one click, or by number when there are several copies.
@@ -57,10 +59,15 @@ Change it in the tab **Beállítások**. That logs everyone out. A login lasts 6
 
 The login page is open to the whole internet, so use a password that is hard to guess.
 
+## The list of authors
+
+`js/authors.js` holds the authors' names behind "Did you mean…?", one on each line, best known first. They come from [Wikidata](https://www.wikidata.org) (public domain, CC0): writers in Hungarian from any country, Slovak writers, and world-famous ones as they are written in Hungarian and in Slovak. Names can be added or removed by hand. Only librarians' browsers download the list, after the books have appeared.
+
 ## Testing
 
 ```bash
 node tests/test-server.js     # the script, on a simulated sheet
+node tests/test-spelling.mjs  # "Did you mean…?"
 node tests/test-ui.js         # the page in a browser (needs Playwright)
 node tests/local-server.js    # try it at http://localhost:8765, password: proba
 ```

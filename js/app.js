@@ -1,6 +1,7 @@
 import { texts } from './texts.js';
 import { plain } from './plain.js';
 import { enableSuggestions } from './suggest.js';
+import { speller } from './spelling.js';
 import { API_URL } from './config.js';
 
 const demo = !API_URL || 'demo' in document.documentElement.dataset || new URLSearchParams(location.search).has('demo');
@@ -218,6 +219,8 @@ function fill(row, book) {
   one('.authors').textContent = book.authors;
   one('.imprint').textContent = [book.publisher, book.year, many && librarian && t('copiesShort', book.copies)].filter(Boolean).join(' · ');
 
+  drawDoubts(one('.mean'), editable ? openDoubts(book) : [], doubt => answer(book.id, doubt, true), doubt => answer(book.id, doubt));
+
   one('.pick').hidden = one('.edit').hidden = !editable;
   one('.pick input').checked = selected.has(book.id);
   label(one('.pick input'), 'selectNamed');
@@ -328,6 +331,91 @@ $('bulk').addEventListener('submit', async e => {
   }
 });
 
+/* ---- Did you mean…? ------------------------------------------------------ */
+
+// Names that look mistyped are questioned under their field, and in the list if the book was saved
+// without an answer. Nothing is ever corrected or held back without the librarian.
+const checks = { authors: speller(), publisher: speller() };
+const doubts = new Map();   // book id -> open questions: { field, typed, name }
+const kept = new Set();     // names the librarian confirmed
+
+/** The long list of authors is fetched in the background, and only for librarians. */
+let authorList = null;
+function loadAuthors() {
+  authorList ??= import('./authors.js').then(
+    ({ default: names }) => { checks.authors = speller(names); },
+    () => { authorList = null; });   // without it, names are still compared with the catalogue
+}
+
+const namesIn = (field, text) => (field === 'authors' ? text.split(',') : [text]).map(n => n.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+/** Names already used in the catalogue, most used first. */
+function usedNames(field) {
+  const uses = new Map();
+  for (const book of books.values()) for (const name of namesIn(field, book[field])) uses.set(name, (uses.get(name) || 0) + 1);
+  return [...uses].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+}
+
+function findDoubts(field, text) {
+  const used = usedNames(field);
+  return namesIn(field, text)
+    .filter(typed => !kept.has(typed))
+    .map(typed => ({ field, typed, name: checks[field](typed, used) }))
+    .filter(doubt => doubt.name);
+}
+const correct = ({ field, typed, name }, text) => namesIn(field, text).map(n => n === typed ? name : n).join(', ');
+const openDoubts = book => (doubts.get(book.id) || []).filter(d => !kept.has(d.typed) && namesIn(d.field, book[d.field]).includes(d.typed));
+
+function drawDoubts(box, list, onCorrect, onKeep) {
+  box.replaceChildren(...list.map(doubt => {
+    const line = document.createElement('div'), question = document.createElement('p'), name = document.createElement('b'), buttons = document.createElement('div');
+    name.textContent = doubt.name;
+    question.append(t('didYouMean'), ' ', name, '?');
+    buttons.append(...[['correct', onCorrect], ['keep', onKeep]].map(([key, action]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = key;
+      button.textContent = t(key);
+      button.onclick = e => { e.stopPropagation(); action(doubt); };   // the row's own buttons are handled by the list
+      return button;
+    }));
+    line.append(question, buttons);
+    return line;
+  }));
+}
+
+function answer(id, doubt, yes) {
+  const book = books.get(id);
+  if (yes) change(id, { [doubt.field]: correct(doubt, book[doubt.field]) });
+  else { kept.add(doubt.typed); put(book); }
+}
+
+function questionField(input) {
+  const box = input.closest('.line').nextElementSibling;
+  const again = () => { questionField(input); if (!document.activeElement?.closest('input')) input.focus(); };
+  drawDoubts(box, findDoubts(input.name, input.value),
+    doubt => { input.value = correct(doubt, input.value); again(); },
+    doubt => { kept.add(doubt.typed); again(); });
+}
+
+for (const form of [$('add-form'), $('edit').querySelector('form')]) {
+  const inputs = [form.elements.authors, form.elements.publisher];
+  const clear = input => input.closest('.line').nextElementSibling.replaceChildren();
+  for (const input of inputs) {
+    input.addEventListener('input', () => clear(input));
+    // Only after the next field has the focus, so that Tab does not end up on the question's buttons.
+    input.addEventListener('change', () => setTimeout(questionField, 0, input));
+  }
+  form.addEventListener('reset', () => inputs.forEach(clear));
+  // Answering with the mouse or a finger leaves the cursor in the field where the librarian is typing.
+  form.addEventListener('mousedown', e => { if (e.target.closest('.mean button')) e.preventDefault(); });
+  form.querySelector('.google').addEventListener('click', () => {
+    const words = [form.elements.title.value, form.elements.authors.value].map(s => s.trim()).filter(Boolean).join(' ');
+    if (words) open(`https://www.google.com/search?${new URLSearchParams({ q: words })}`, '_blank', 'noopener,noreferrer');
+    else form.elements.title.focus();
+  });
+}
+
 /* ---- Reading a book form ------------------------------------------------- */
 
 function readForm(form) {
@@ -392,6 +480,7 @@ addForm.addEventListener('submit', e => {
   const input = readForm(addForm);
   if (!input) return;
   const book = { shelf: '', ...input, available: input.copies, id: ++lastTemporary, input, key: crypto.randomUUID() };
+  doubts.set(book.id, [...findDoubts('authors', input.authors), ...findDoubts('publisher', input.publisher)]);
   books.set(book.id, index(book));
   shown.unshift(book.id);
   $('books').prepend(fill(newRow(book.id), book));
@@ -410,6 +499,7 @@ async function storeNew(book) {
     });
     const row = $(`book-${book.id}`);
     books.delete(book.id);
+    doubts.set(stored.id, doubts.get(book.id));
     shown = shown.map(id => id === book.id ? stored.id : id);
     if (row) {
       row.id = `book-${stored.id}`;
@@ -460,6 +550,7 @@ let editing = null;
 
 function openEditor(book) {
   editing = book.id;
+  editForm.reset();
   clearErrors(editForm);
   for (const key of ['title', 'authors', 'publisher', 'year', 'copies', 'shelf']) editForm.elements[key].value = book[key] ?? '';
   editor.showModal();
@@ -469,8 +560,10 @@ editForm.addEventListener('submit', e => {
   const input = readForm(editForm);
   if (!input) return;
   const id = editing, shelf = editForm.elements.shelf.value;
+  const open = ['authors', 'publisher'].flatMap(field => input[field] === books.get(id)[field] ? doubts.get(id)?.filter(d => d.field === field) || [] : findDoubts(field, input[field]));
   busy(editForm, async () => {
     const stored = await inOrder(id, () => asLibrarian(() => store.update(id, { ...input, shelf })));
+    doubts.set(id, open);
     put(stored);
     editor.close();
     toast(t('saved', stored));
@@ -531,6 +624,7 @@ function setLibrarian(is) {
   filter = 'all';
   selected.clear();
   drawSelection();
+  if (is && loaded) loadAuthors();
   $('sort').value = is ? remember.get('sort') || 'newest' : 'title';
   if (!$('sort').value) $('sort').value = 'newest';
   refresh();
@@ -568,6 +662,7 @@ async function load(first) {
     do { before = finished; data = await store.open(); } while (!first && (before !== finished || running));
     show(data.books);
     if (data.librarian !== librarian) setLibrarian(data.librarian); else refresh();
+    if (librarian) loadAuthors();
   } catch (e) {
     if (!e.code) console.error(e);
     loadError = e.code || 'other';
@@ -583,15 +678,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && idle && Date.now() - loadedAt > 60000) load();
 });
 
-enableSuggestions(kind => {
-  const uses = new Map();
-  for (const book of books.values()) {
-    for (const value of kind === 'authors' ? book.authors.split(',') : [book[kind]]) {
-      if (value.trim()) uses.set(value.trim(), (uses.get(value.trim()) || 0) + 1);
-    }
-  }
-  return [...uses].sort((a, b) => b[1] - a[1]).map(([value]) => value);
-});
+enableSuggestions(usedNames);
 
 $('demo-note').hidden = !demo;
 if (!demo) {

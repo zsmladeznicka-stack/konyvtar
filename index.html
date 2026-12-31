@@ -46,10 +46,12 @@
         <label for="add-authors" data-t="authors">Szerző(k)</label>
         <input id="add-authors" name="authors" maxlength="300" autocomplete="off" enterkeyhint="next" data-suggest="authors" data-tp="authorsHint" placeholder="vesszővel elválasztva">
       </div>
+      <div id="add-authors-ask" class="mean" aria-live="polite"></div>
       <div class="line combo">
         <label for="add-publisher" data-t="publisher">Kiadó</label>
         <input id="add-publisher" name="publisher" maxlength="200" autocomplete="off" enterkeyhint="next" data-suggest="publisher">
       </div>
+      <div id="add-publisher-ask" class="mean" aria-live="polite"></div>
       <div class="line">
         <label for="add-year" data-t="year">Kiadás éve</label>
         <input id="add-year" name="year" inputmode="numeric" maxlength="4" autocomplete="off" enterkeyhint="next">
@@ -64,6 +66,7 @@
       </div>
       <p class="error" role="alert"></p>
       <button type="submit" class="primary" data-t="saveBook">Könyv mentése</button>
+      <button type="button" class="plain google" data-t="google">Ellenőrzés a Google-ben</button>
       <p class="hint" data-t="enterHint">Enter: következő mező, az utolsó mezőben ment.</p>
     </form>
   </section>
@@ -113,7 +116,9 @@
     <h2 id="edit-title" data-t="editBook">Könyv adatai</h2>
     <div class="line"><label for="edit-name" data-t="title">Cím</label><input id="edit-name" name="title" maxlength="300" autocomplete="off" required></div>
     <div class="line combo"><label for="edit-authors" data-t="authors">Szerző(k)</label><input id="edit-authors" name="authors" maxlength="300" autocomplete="off" data-suggest="authors" data-tp="authorsHint" placeholder="vesszővel elválasztva"></div>
+    <div id="edit-authors-ask" class="mean" aria-live="polite"></div>
     <div class="line combo"><label for="edit-publisher" data-t="publisher">Kiadó</label><input id="edit-publisher" name="publisher" maxlength="200" autocomplete="off" data-suggest="publisher"></div>
+    <div id="edit-publisher-ask" class="mean" aria-live="polite"></div>
     <div class="line"><label for="edit-year" data-t="year">Kiadás éve</label><input id="edit-year" name="year" inputmode="numeric" maxlength="4" autocomplete="off"></div>
     <div class="line"><label for="edit-copies" data-t="copies">Példányszám</label>
       <span class="stepper">
@@ -124,6 +129,7 @@
     </div>
     <div class="line combo"><label for="edit-shelf" data-t="shelf">Polc</label><input id="edit-shelf" name="shelf" maxlength="40" autocomplete="off" data-suggest="shelf" data-tp="shelfExample" placeholder="pl. A3"></div>
     <p class="error" role="alert"></p>
+    <button type="button" class="plain google" data-t="google">Ellenőrzés a Google-ben</button>
     <div class="actions">
       <button type="submit" class="primary" data-t="save">Mentés</button>
       <button type="button" class="plain" data-close data-t="cancel">Mégse</button>
@@ -152,6 +158,7 @@
       <button type="button" class="name"></button>
       <span class="authors"></span>
       <span class="imprint"></span>
+      <div class="mean"></div>
     </div>
     <div class="shelf combo"><input maxlength="40" autocomplete="off" enterkeyhint="next" data-suggest="shelf"><span></span></div>
     <div class="stock">

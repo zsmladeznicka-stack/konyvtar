@@ -134,6 +134,61 @@ const { start } = require('./local-server');
     assert.equal(await page.isVisible('#add'), true);
     assert.equal(await page.textContent('#books .name'), 'Kézzel beírt könyv');
   });
+  await step('a mistyped name is questioned without holding up the typing, and corrected with one click', async () => {
+    await page.click('#add-name'); await keys.type('Rózsa Sándor'); await keys.press('Enter');
+    await keys.type('Móricz Zsigmnod, Gardonyi Géza'); await keys.press('Tab');
+    await page.waitForSelector('#add-authors-ask button');
+    assert.deepEqual(await page.locator('#add-authors-ask b').allTextContents(), ['Móricz Zsigmond', 'Gárdonyi Géza']);
+    assert.equal(await active(), 'add-publisher');
+    await keys.type('Mo');
+    await page.click('#add-authors-ask .correct'); await page.click('#add-authors-ask .correct');
+    assert.equal(await page.inputValue('#add-authors'), 'Móricz Zsigmond, Gárdonyi Géza');
+    assert.equal(await page.locator('#add-authors-ask button').count(), 0);
+    assert.equal(await active(), 'add-publisher');
+    await keys.type('ra'); await keys.press('Enter');
+    await page.waitForSelector('#add-publisher-ask button');
+    assert.equal(await page.textContent('#add-publisher-ask b'), 'Móra');
+  });
+  await step('an unanswered question goes to the list and can be answered there', async () => {
+    await keys.press('Control+Enter');
+    assert.equal(await page.locator('#add-form .mean button').count(), 0);
+    await saved(); await rows(7);
+    assert.equal(sheet.row(8)[3], 'Mora');
+    await page.click('#books .mean .correct'); await saved();
+    assert.equal(sheet.row(8)[3], 'Móra');
+    assert.equal(await page.locator('#books .mean button').count(), 0);
+  });
+  await step('a name that was confirmed is not questioned again', async () => {
+    await page.fill('#add-name', 'Próba'); await page.fill('#add-authors', 'Gárdonyi Gézza'); await page.click('#add-publisher');
+    await page.click('#add-authors-ask .keep');
+    assert.equal(await page.inputValue('#add-authors'), 'Gárdonyi Gézza');
+    await page.fill('#add-authors', ''); await page.fill('#add-authors', 'Gárdonyi Gézza'); await page.click('#add-publisher');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#add-authors-ask button').count(), 0);
+  });
+  await step('the Google button searches for title and author in a new tab', async () => {
+    await page.context().route('https://www.google.com/**', route => route.fulfill({ body: 'Google' }));
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('#add-form .google')]);
+    await tab.waitForLoadState();
+    assert.equal(new URL(tab.url()).searchParams.get('q'), 'Próba Gárdonyi Gézza');
+    await tab.close();
+    assert.equal(await page.inputValue('#add-name'), 'Próba');
+    await page.fill('#add-name', ''); await page.fill('#add-authors', '');
+  });
+  await step('names are questioned while editing too', async () => {
+    await page.click('#book-1 .name'); await page.fill('#edit-authors', 'Gárdonyi Géz'); await page.click('#edit-year');
+    await page.click('#edit-authors-ask .correct');
+    assert.equal(await page.inputValue('#edit-authors'), 'Gárdonyi Géza');
+    await page.click('#edit [data-close]');
+  });
+  await step('visitors do not download the list of authors', async () => {
+    const other = await browser.newContext(), visitor = await other.newPage(), files = [];
+    visitor.on('request', r => files.push(r.url()));
+    await visitor.goto(url); await visitor.waitForFunction(() => document.querySelectorAll('#books > li').length === 7);
+    await visitor.waitForTimeout(300);
+    assert.equal(files.some(f => f.includes('authors.js')), false);
+    await other.close();
+  });
   await step('visitors search without accents and cannot change anything', async () => {
     await page.click('#logout-button'); await page.waitForSelector('body.visitor');
     await page.fill('#search', 'gardonyi egri');
@@ -146,7 +201,7 @@ const { start } = require('./local-server');
     await page.unroute('**/exec');
   });
   await step('the chosen language is remembered', async () => {
-    await page.click('[data-lang=sk]'); await page.reload(); await rows(6);
+    await page.click('[data-lang=sk]'); await page.reload(); await rows(7);
     assert.equal(await page.textContent('h1 span'), 'Školská knižnica');
   });
   await step('a first visit without connection offers to try again', async () => {
@@ -154,7 +209,7 @@ const { start } = require('./local-server');
     await other.route('**/exec', route => route.abort());
     await other.goto(url); await other.waitForSelector('#reload:visible', { timeout: 15000 });
     await other.unroute('**/exec'); await other.click('#reload');
-    await other.waitForFunction(() => document.querySelectorAll('#books > li').length === 6);
+    await other.waitForFunction(() => document.querySelectorAll('#books > li').length === 7);
     await other.close();
   });
 
