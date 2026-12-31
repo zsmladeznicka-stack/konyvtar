@@ -42,6 +42,8 @@ While `API_URL` in `js/config.js` is empty, the site runs as a **trial version**
 3. **GitHub → Settings → Pages:** Deploy from a branch → `main` / `(root)` → Save.
 4. On the same page, set **Custom domain** to `konyvtar.koharysuli.sk`, and switch on **Enforce HTTPS** once it is offered.
 
+Anyone with the address can see the book list, but the page asks search engines not to list it (`noindex` in `index.html`). Remove that line to be found on Google.
+
 ## Working in the sheet
 
 The tab **Könyvek** can be edited, sorted and filled by hand, for example by pasting an existing list from Excel.
